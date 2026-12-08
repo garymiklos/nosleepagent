@@ -12,6 +12,8 @@ call. A root daemon checks it every 30s:
 - active in the last 10 min → `pmset disablesleep 1` (stay awake, lid open or closed)
 - idle → `pmset disablesleep 0` (sleep normally)
 
+Pausing (menu bar or `/nosleep off`) applies within ~2s.
+
 A timestamp drives everything — no state machine.
 
 ## Menu bar

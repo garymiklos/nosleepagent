@@ -45,7 +45,9 @@ func runCtl(_ arg: String) {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/bash")
     p.arguments = [ctlPath, arg]
-    try? p.run()
+    // Wait (it's a one-line write) so the toggle title reflects the new switch.
+    do { try p.run() } catch { return }
+    p.waitUntilExit()
 }
 
 class AppDelegate: NSObject, NSApplicationDelegate {
@@ -65,16 +67,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                 keyEquivalent: "q"))
         item.menu = menu
         refresh()
-        // The daemon only changes state every ~30s (or on a user toggle, which
-        // we refresh immediately), so a relaxed poll keeps the icon fresh enough
-        // without spawning pmset constantly.
+        // The daemon only changes state every ~30s (or within ~2s of a user
+        // toggle, which we follow closely), so a relaxed poll keeps the icon fresh
+        // enough without spawning pmset constantly.
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { _ in self.refresh() }
     }
 
     @objc func toggleSwitch() {
         runCtl(isEnabled() ? "off" : "on")
-        // The daemon reacts within its poll interval; nudge the UI sooner.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.refresh() }
+        refresh()
+        // The daemon applies the switch within ~2s; follow it until it does.
+        for delay in [1.0, 2.0, 3.0, 5.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self.refresh() }
+        }
     }
 
     func refresh() {
