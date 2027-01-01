@@ -1,10 +1,11 @@
-![NoSleepAgent on macOS. Lid closed. Agents running. The menu shows recent agent activity, live sleep status and manual controls.](docs/nosleepagent.png)
+![NoSleepAgent on macOS. Lid closed. Agents running. The menu shows Keep Awake enabled until changed.](docs/nosleepagent.png)
 
 <p align="center">
-  <strong>Keep your Mac awake while Claude Code or Codex works. Let it sleep when the work goes quiet.</strong>
+  <strong>Keep your Mac awake while your agents work. Let it sleep when the work goes quiet.</strong>
 </p>
 <p align="center">
   <a href="#install"><strong>Install</strong></a> &nbsp;·&nbsp;
+  <a href="#supported-apps">Supported apps</a> &nbsp;·&nbsp;
   <a href="#run-overnight">Run overnight</a> &nbsp;·&nbsp;
   <a href="docs/menu.png">View the menu</a> &nbsp;·&nbsp;
   <a href="#how-it-works">How it works</a> &nbsp;·&nbsp;
@@ -27,8 +28,20 @@ cd nosleepagent
 
 The installer builds the menu bar app and asks for administrator access to install the sleep daemon. You'll see a bolt or moon in your menu bar.
 
-- **Claude Code** — Restart open sessions to load the activity hooks and the `/nosleep` command.
-- **Codex** — Run `/hooks` and review the new hooks before trusting them.
+Already using NoSleepAgent? After updating the checkout or installing a new agent, run `python3 install-hooks.py` to refresh activity hooks without rebuilding or changing your sleep mode.
+
+## Supported apps
+
+**Automatic** follows local sessions that send activity to this Mac. Open a new session after installing the hooks.
+
+| App | How to enable Automatic |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/settings) · CLI and local Code sessions in Claude Desktop | Open a trusted workspace. Both read `~/.claude/settings.json`. |
+| [Codex](https://developers.openai.com/codex/hooks/) · CLI and local desktop sessions | Review and trust the NoSleepAgent commands in `/hooks` or **Settings → Hooks** on desktop. |
+| [Google Antigravity](https://antigravity.google/docs/hooks/?tab=cli) · `agy` | Check `/hooks` for `nosleepagent`. It runs before and after model calls and tool runs. |
+| [Gemini CLI](https://geminicli.com/docs/hooks/) · `gemini` | Check `/hooks` for the prompt and tool hooks. This CLI uses a different config from `agy`. |
+
+For regular Claude chat, Cowork, or a remote session, use **Keep Awake** if you need the Mac running. These sessions may never trigger a local Claude Code or Codex hook. Manual controls work across all apps.
 
 ## Run overnight
 
@@ -56,7 +69,7 @@ The menu offers timers from 15 minutes to 24 hours. Terminal commands accept sec
 
 ## How it works
 
-**Local by design.** Claude Code and Codex hooks update a timestamp in `~/.nosleepagent/activity` on prompts and tool calls. NoSleepAgent doesn't collect prompts, source code, or tool output. It needs no account or network connection.
+**Local by design.** Agent hooks update a timestamp in `~/.nosleepagent/activity`. NoSleepAgent doesn't collect prompts, source code, or tool output. It needs no account or network connection.
 
 **Live status.** A system daemon checks for mode changes every two seconds and reconciles the system-wide `pmset` setting every 30 seconds. The menu reads that setting directly. A bolt means sleep is disabled. A moon or pause icon means sleep is allowed. A clock marks a pending change.
 
@@ -65,12 +78,12 @@ The menu offers timers from 15 minutes to 24 hours. Terminal commands accept sec
 <details>
 <summary><strong>Setup, upgrades, and troubleshooting</strong></summary>
 
-The installer uses Swift and Python 3. It backs up existing hook files before modifying `~/.claude/settings.json` or `~/.codex/hooks.json`. The daemon runs from a root-owned copy in `/Library/Application Support/NoSleepAgent`. Keep the checkout in place for the menu and CLI.
+The installer uses Swift and Python 3. It backs up existing files before modifying `~/.claude/settings.json`, `~/.codex/hooks.json`, and, for detected Google tools, `~/.gemini/config/hooks.json` (Antigravity) or `~/.gemini/settings.json` (Gemini CLI). The daemon runs from a root-owned copy in `/Library/Application Support/NoSleepAgent`. Keep the checkout in place for the menu and CLI.
 
 - **Upgrade** — Run `git pull --ff-only` and `./install.sh` from the checkout. Your selected mode is preserved. The original `on` and `off` commands still select Automatic and Pause.
 - **Missing menu icon** — Run `./ctl.sh menu`. Quitting the menu leaves the daemon running.
 - **A change hasn’t applied** — Check `./ctl.sh status` and `/Library/Application Support/NoSleepAgent/nosleep.log`. Other apps may still prevent idle sleep while NoSleepAgent is paused.
-- **Test** — Run `./tests/modes.sh` on macOS. It uses a simulated power setting and an isolated home directory.
+- **Test** — Run `python3 tests/hooks.py` and `./tests/modes.sh` on macOS. Tests use isolated home directories and a simulated power setting.
 - **Uninstall** — Run `./uninstall.sh`. This removes both services and restores normal sleep. Activity hooks and local state are left in place.
 
 </details>

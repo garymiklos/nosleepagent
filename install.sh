@@ -5,7 +5,7 @@ LABEL="com.nosleepagent.daemon"
 PLIST="/Library/LaunchDaemons/$LABEL.plist"
 CMD_DIR="$HOME/.claude/commands"
 
-# Tool-neutral state, shared by Claude Code and Codex hooks and read by the
+# Tool-neutral state, shared by agent hooks and read by the
 # daemon. The mode and optional deadline are separate from agent activity.
 STATE_DIR="$HOME/.nosleepagent"
 ACTIVITY="$STATE_DIR/activity"
@@ -28,44 +28,8 @@ chmod +x "$DIR/ctl.sh" "$DIR/build.sh"
 mkdir -p "$STATE_DIR"
 [ -f "$ENABLED" ] || echo 1 > "$ENABLED"
 
-# Merge the activity hooks into a tool's hook config. Claude Code (settings.json)
-# and Codex (hooks.json) use the same nested shape under a top-level "hooks" key,
-# so one routine handles both. JSON-aware + idempotent; backs up before changing.
-# Every prompt and tool call refreshes the last-activity timestamp; there is
-# deliberately no Stop hook, so a finished turn simply ages out of the window.
-wire_hooks() {  # $1: hook-config json path, $2: activity file
-  python3 - "$1" "$2" <<'PY'
-import json, os, shlex, shutil, sys
-path, activity = sys.argv[1], sys.argv[2]
-touch = f"touch {shlex.quote(activity)}"
-events = ["UserPromptSubmit", "PreToolUse", "PostToolUse"]
-try:
-    with open(path) as f: cfg = json.load(f)
-except FileNotFoundError:
-    cfg = {}
-hooks = cfg.setdefault("hooks", {})
-changed = False
-for ev in events:
-    arr = hooks.setdefault(ev, [])
-    present = any(h.get("command") == touch
-                 for grp in arr if isinstance(grp, dict)
-                 for h in grp.get("hooks", []))
-    if not present:
-        arr.append({"hooks": [{"type": "command", "command": touch}]})
-        changed = True
-if changed:
-    if os.path.exists(path): shutil.copy(path, path + ".bak")
-    d = os.path.dirname(path)
-    if d: os.makedirs(d, exist_ok=True)
-    with open(path, "w") as f: json.dump(cfg, f, indent=2); f.write("\n")
-    print(f"hooks: added to {path} (backup at {os.path.basename(path)}.bak)")
-else:
-    print(f"hooks: already present in {path}")
-PY
-}
-
-wire_hooks "$HOME/.claude/settings.json" "$ACTIVITY"   # Claude Code
-wire_hooks "$HOME/.codex/hooks.json"     "$ACTIVITY"   # Codex
+# Also available separately for existing installations.
+python3 "$DIR/install-hooks.py"
 
 # Install the /nosleep Claude Code command, pointed at this checkout's ctl.sh.
 # (Codex has no equivalent; use ./ctl.sh there.)
@@ -170,4 +134,5 @@ echo "Menu bar indicator loaded ($MENU_LABEL)."
 echo "Status: sudo launchctl print system/$LABEL | grep state"
 echo "Logs:   $HELPER_LOG"
 echo "Restart any open Claude Code sessions so the new hooks take effect."
-echo "Codex: run /hooks in the Codex CLI and trust the new hooks."
+echo "Codex: review hooks in /hooks or in the desktop app under Settings > Hooks."
+echo "Antigravity and Gemini CLI: start a new session and check /hooks."
