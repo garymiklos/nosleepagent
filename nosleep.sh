@@ -1,46 +1,85 @@
 #!/bin/bash
-# NoSleepAgent daemon — runs as root via a LaunchDaemon.
-#
-# Keeps the Mac awake (including with the lid closed) while a Claude Code or
-# Codex session has been active recently, then restores normal sleep once it
-# goes quiet. There is no state machine: the only thing stored is the time of
-# the last activity (the mtime of $ACTIVITY, touched by the agent hooks).
-#
-#   recent activity  -> pmset disablesleep 1  (stay awake, lid open or closed)
-#   gone quiet        -> pmset disablesleep 0  (sleep normally)
-#
-# Usage: nosleep.sh <activity-file> <enabled-flag>
-set -u
+# Root LaunchDaemon. ctl.sh sources the same policy for CLI and menu status.
+# Only this file is installed in the root-owned helper directory.
+WINDOW=600
+TICK=2
+INTERVAL=30
 
-ACTIVITY="${1:?activity file path required}"
-ENABLED="${2:?enabled flag path required}"
-
-WINDOW=600     # consider the session active if touched within the last 10 min
-INTERVAL=30    # how often to re-check
-
-# Remember what we last told pmset so we only call it when it actually changes.
-state=""
-
-set_sleep() {   # $1: 1 = stay awake (disable sleep), 0 = allow normal sleep
-    [ "$1" = "$state" ] && return
-    pmset -a disablesleep "$1" >/dev/null 2>&1
-    state="$1"
+read_switch() {
+    setting=""
+    if [[ -f "$ENABLED" && ! -L "$ENABLED" ]]; then
+        # The switch belongs to a user. Bound the read and only accept literals.
+        { IFS= read -r -n 40 setting < "$ENABLED"; } 2>/dev/null || :
+    fi
 }
 
-# Always leave the machine able to sleep again if we're told to stop or die.
-cleanup() { set_sleep 0; exit 0; }
-trap cleanup TERM INT
-
-set_sleep 0   # start from a known-safe baseline
-
-while true; do
+resolve_mode() {
+    local timed='^(awake|pause) ([1-9][0-9]{0,9})$'
+    mode=auto
+    expiry=0
+    case "$setting" in
+        0|pause) mode=pause ;;
+        awake) mode=awake ;;
+        *) if [[ "$setting" =~ $timed && ${BASH_REMATCH[2]} -gt $now ]]; then
+               mode=${BASH_REMATCH[1]}
+               expiry=${BASH_REMATCH[2]}
+           fi ;;
+    esac
     want=0
-    # Off switch (`/nosleep off`) wins, and we only act on a real activity file.
-    if [ "$(cat "$ENABLED" 2>/dev/null)" != "0" ] && [ -f "$ACTIVITY" ]; then
-        now=$(date +%s)
+    case "$mode" in
+        awake) want=1 ;;
+        auto) if (( mtime > 0 && mtime <= now && now - mtime < WINDOW )); then
+                  want=1
+              fi ;;
+    esac
+}
+
+read_policy() {
+    read_switch
+    now=$(date +%s)
+    mtime=0
+    if [[ -f "$ACTIVITY" && ! -L "$ACTIVITY" ]]; then
         mtime=$(stat -f %m "$ACTIVITY" 2>/dev/null || echo 0)
-        [ $((now - mtime)) -le "$WINDOW" ] && want=1
     fi
-    set_sleep "$want"
-    sleep "$INTERVAL"
-done
+    resolve_mode
+}
+
+sleep_state() {
+    pmset -g | awk '$1 == "SleepDisabled" && $2 ~ /^[01]$/ { print $2; exit }'
+}
+
+run_daemon() {
+    ACTIVITY="${1:?activity file path required}"
+    ENABLED="${2:?enabled flag path required}"
+    trap 'exit 0' TERM INT
+    trap 'pmset -a disablesleep 0' EXIT
+    while true; do
+        read_policy
+        state=$(sleep_state)
+        if [[ "$state" != "$want" ]]; then
+            if ! pmset -a disablesleep "$want"; then
+                echo "Could not set disablesleep to $want. Retrying." >&2
+                sleep "$TICK"
+                continue
+            fi
+        fi
+
+        # Poll the switch cheaply between full pmset checks. Re-evaluate
+        # timed overrides against wall time, including after waking from sleep.
+        was="$setting"
+        for ((t = 0; t < INTERVAL; t += TICK)); do
+            sleep "$TICK"
+            read_switch
+            [[ "$setting" != "$was" ]] && break
+            if (( expiry > 0 )) && (( $(date +%s) >= expiry )); then break; fi
+            if [[ "$mode" = auto && "$want" = 0 && -f "$ACTIVITY" ]]; then
+                [[ $(stat -f %m "$ACTIVITY" 2>/dev/null) != "$mtime" ]] && break
+            fi
+        done
+    done
+}
+
+if [[ "${BASH_SOURCE[0]}" = "$0" ]]; then
+    set -u
+    run_daemon "$@"
+fi
